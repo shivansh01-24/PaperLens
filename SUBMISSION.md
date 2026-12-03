@@ -25,7 +25,7 @@ Instead of skimming 30-page PDFs linearly, students and researchers get four str
 3. Methodology, Peer-Style Critique & Flashcards — Step-by-step pipeline breakdown, strengths/limitations/assumptions review, and interactive comprehension flashcards.
 4. Grounded "Ask the Paper" Streaming Q&A — Real-time streaming answers grounded strictly in the paper's context.
 
-Built with Next.js App Router, TypeScript, Tailwind CSS, and the official @google/genai SDK (gemini-3.8-flash) using native multimodal PDF ingestion, JSON Schema structured outputs, and streaming responses. Includes 3 curated landmark papers for instant zero-setup exploration plus hybrid server/BYOK Gemini API support and one-click Markdown export.
+Built with Next.js App Router, TypeScript, Tailwind CSS, and the official @google/genai SDK (gemini-3.5-flash-lite with automatic gemini-3.8-flash fallback) using native multimodal PDF ingestion, JSON Schema structured outputs, and streaming responses. Includes 3 curated landmark papers for instant zero-setup exploration plus hybrid server/BYOK Gemini API support and one-click Markdown export.
 ```
 
 ## Technologies Used *
@@ -35,11 +35,10 @@ Next.js, React, TypeScript, Tailwind CSS, Google Gemini API (@google/genai), Zod
 
 ## AI Your Project Calls
 ```text
-Google Gemini API (@google/genai SDK, gemini-3.8-flash via Interactions API for multimodal PDF understanding, structured JSON output, and streaming Q&A)
+Google Gemini API (@google/genai SDK, gemini-3.5-flash-lite / gemini-3.8-flash via Interactions API for multimodal PDF understanding, structured JSON output, and streaming Q&A)
 ```
 
 ## Live Demo Link
-*(Paste your deployed Vercel URL here after `vercel --prod`)*
 ```text
-https://<your-project>.vercel.app
+https://aws-re.vercel.app
 ```

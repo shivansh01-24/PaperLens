@@ -112,7 +112,7 @@ export function Header({
                   PaperLens
                 </span>
                 <span className="hidden rounded-full border border-zinc-200 bg-white px-2 py-0.5 font-mono text-[11px] text-zinc-500 sm:inline-block">
-                  gemini-3.8-flash
+                  gemini-3.5-flash-lite
                 </span>
               </span>
             </button>
@@ -237,7 +237,7 @@ export function Header({
                 </button>
               ) : (
                 <span className="text-xs text-zinc-400">
-                  Model: <code className="font-mono">gemini-3.8-flash</code>
+                  Model: <code className="font-mono">gemini-3.5-flash-lite</code>
                 </span>
               )}
 

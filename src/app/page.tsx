@@ -222,7 +222,7 @@ export default function HomePage() {
             <span className="font-medium text-zinc-700">Google Gemini API</span>
           </p>
           <p className="font-mono text-[11px] text-zinc-400">
-            @google/genai · gemini-3.8-flash
+            @google/genai · gemini-3.5-flash-lite
           </p>
         </div>
       </footer>

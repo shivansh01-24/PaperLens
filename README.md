@@ -13,7 +13,7 @@ Dense academic PDFs and arXiv preprints slow down engineers, students, and resea
 1. **Multi-Depth Briefs (`ELI5` / `Executive` / `Technical`)** — Switch abstraction level without losing fidelity, complete with analogies, strategic takeaways, core mechanisms, and key empirical metrics.
 2. **Interactive Concept Map** — Gemini synthesizes a structured directed graph (`nodes` + `edges` via JSON Schema) rendered as an interactive layered SVG architecture diagram with click/keyboard node inspection.
 3. **Methodology, Critical Review & Study Flashcards** — Step-by-step pipeline breakdown, balanced peer-style critique (Strengths, Limitations, Assumptions, Open Questions), and interactive comprehension flashcards.
-4. **Grounded "Ask the Paper" Streaming Q&A** — Real-time token streaming via Gemini Interactions API (`gemini-3.8-flash`) scoped strictly to the paper's content, with starter questions and multi-turn memory.
+4. **Grounded "Ask the Paper" Streaming Q&A** — Real-time token streaming via Gemini Interactions API (`gemini-3.5-flash-lite` with `gemini-3.8-flash` fallback) scoped strictly to the paper's content, with starter questions and multi-turn memory.
 5. **One-Click Markdown Export & Copy** — Export or copy the full structured synthesis as `.md`.
 
 ---
@@ -22,7 +22,7 @@ Dense academic PDFs and arXiv preprints slow down engineers, students, and resea
 
 - **Framework**: Next.js 16 (App Router) + React 19 + TypeScript
 - **Styling**: Tailwind CSS v4 (spacious editorial light-mode canvas `#FAFAF9`, `Instrument Serif` + `Plus Jakarta Sans` + `JetBrains Mono`)
-- **AI**: Google Gemini API via the official `@google/genai` SDK (`gemini-3.8-flash`, Interactions API with multimodal PDF `document` input, structured JSON Schema `response_format`, and streaming SSE)
+- **AI**: Google Gemini API via the official `@google/genai` SDK (`gemini-3.5-flash-lite` + `gemini-3.8-flash` fallback, Interactions API with multimodal PDF `document` input, structured JSON Schema `response_format`, and streaming SSE)
 - **Validation**: Zod schema validation + safe `arxiv.org` XML/PDF ingestion
 
 ---

@@ -2,7 +2,24 @@ import { GoogleGenAI } from "@google/genai";
 import { z } from "zod";
 import type { PaperAnalysis } from "@/types/paper";
 
-export const GEMINI_MODEL = "gemini-3.8-flash";
+export const GEMINI_MODEL = "gemini-3.5-flash-lite";
+export const GEMINI_FALLBACK_MODELS = [
+  "gemini-3.5-flash-lite",
+  "gemini-3.8-flash",
+] as const;
+
+export function isTransientGeminiError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message.toLowerCase() : "";
+  return (
+    msg.includes("503") ||
+    msg.includes("high demand") ||
+    msg.includes("temporarily") ||
+    msg.includes("unavailable") ||
+    msg.includes("overloaded") ||
+    msg.includes("429") ||
+    msg.includes("rate limit")
+  );
+}
 
 export function resolveApiKey(byokHeader?: string | null): {
   apiKey: string | null;

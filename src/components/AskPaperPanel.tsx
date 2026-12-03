@@ -250,7 +250,7 @@ export function AskPaperPanel({
           )}
           <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-[#FAFAF9] px-3 py-1 font-mono text-[11px] text-zinc-600">
             <Sparkles className="h-3 w-3 text-indigo-700" aria-hidden="true" />
-            {isLiveReady ? "Streaming · gemini-3.8-flash" : "Demo Context Mode"}
+            {isLiveReady ? "Streaming · gemini-3.5-flash-lite" : "Demo Context Mode"}
           </span>
         </div>
       </div>

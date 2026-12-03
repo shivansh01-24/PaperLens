@@ -2,10 +2,12 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { fetchArxivPaper } from "@/lib/arxiv";
 import {
+  GEMINI_FALLBACK_MODELS,
   GEMINI_MODEL,
   PAPER_ANALYSIS_JSON_SCHEMA,
   SYNTHESIS_SYSTEM_INSTRUCTION,
   createGeminiClient,
+  isTransientGeminiError,
   normalizeGeminiPaperOutput,
   resolveApiKey,
 } from "@/lib/gemini";
@@ -269,23 +271,42 @@ export async function POST(request: NextRequest) {
 
   try {
     const client = createGeminiClient(apiKey);
-    const interaction = await client.interactions.create({
-      model: GEMINI_MODEL,
-      input: inputBlocks,
-      system_instruction: SYNTHESIS_SYSTEM_INSTRUCTION,
-      response_format: {
-        type: "text",
-        mime_type: "application/json",
-        schema: PAPER_ANALYSIS_JSON_SCHEMA,
-      },
-      store: false,
-    });
+    let usedModel: string = GEMINI_MODEL;
+    let interaction: Awaited<ReturnType<typeof client.interactions.create>> | null =
+      null;
+    let lastErr: unknown = null;
 
-    if (interaction.status === "failed") {
-      return NextResponse.json(
-        { error: "Gemini could not complete synthesis for this document. Please check your API key or input size." },
-        { status: 502 }
-      );
+    for (const candidateModel of GEMINI_FALLBACK_MODELS) {
+      try {
+        const res = await client.interactions.create({
+          model: candidateModel,
+          input: inputBlocks,
+          system_instruction: SYNTHESIS_SYSTEM_INSTRUCTION,
+          response_format: {
+            type: "text",
+            mime_type: "application/json",
+            schema: PAPER_ANALYSIS_JSON_SCHEMA,
+          },
+          store: false,
+        });
+        if (res.status === "failed") {
+          throw new Error("Gemini interaction returned failed status.");
+        }
+        interaction = res;
+        usedModel = candidateModel;
+        break;
+      } catch (candidateErr) {
+        lastErr = candidateErr;
+        if (!isTransientGeminiError(candidateErr)) {
+          throw candidateErr;
+        }
+      }
+    }
+
+    if (!interaction) {
+      throw lastErr instanceof Error
+        ? lastErr
+        : new Error("All Gemini synthesis models are currently unavailable.");
     }
 
     const rawText = interaction.output_text?.trim();
@@ -311,7 +332,7 @@ export async function POST(request: NextRequest) {
       sourceLabel,
       sourceUrl,
       mode: "live",
-      model: GEMINI_MODEL,
+      model: usedModel,
     };
 
     return NextResponse.json({ analysis });

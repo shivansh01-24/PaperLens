@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
-import { GEMINI_MODEL, createGeminiClient, resolveApiKey } from "@/lib/gemini";
+import {
+  GEMINI_FALLBACK_MODELS,
+  GEMINI_MODEL,
+  createGeminiClient,
+  isTransientGeminiError,
+  resolveApiKey,
+} from "@/lib/gemini";
 
 export const runtime = "nodejs";
 export const maxDuration = 60;
@@ -87,13 +93,36 @@ ${paperContext}`;
 
   try {
     const client = createGeminiClient(apiKey);
-    const geminiStream = await client.interactions.create({
-      model: GEMINI_MODEL,
-      input: promptText,
-      system_instruction: systemInstruction,
-      stream: true,
-      store: false,
-    });
+    let usedModel: string = GEMINI_MODEL;
+    let geminiStream: Awaited<
+      ReturnType<typeof client.interactions.create>
+    > | null = null;
+    let lastErr: unknown = null;
+
+    for (const candidateModel of GEMINI_FALLBACK_MODELS) {
+      try {
+        geminiStream = await client.interactions.create({
+          model: candidateModel,
+          input: promptText,
+          system_instruction: systemInstruction,
+          stream: true,
+          store: false,
+        });
+        usedModel = candidateModel;
+        break;
+      } catch (candidateErr) {
+        lastErr = candidateErr;
+        if (!isTransientGeminiError(candidateErr)) {
+          throw candidateErr;
+        }
+      }
+    }
+
+    if (!geminiStream) {
+      throw lastErr instanceof Error
+        ? lastErr
+        : new Error("Failed to start Gemini stream.");
+    }
 
     const encoder = new TextEncoder();
     const readable = new ReadableStream({
@@ -123,6 +152,7 @@ ${paperContext}`;
         "Content-Type": "text/plain; charset=utf-8",
         "Cache-Control": "no-cache, no-transform",
         "X-PaperLens-Mode": "live",
+        "X-PaperLens-Model": usedModel,
       },
     });
   } catch (err) {
