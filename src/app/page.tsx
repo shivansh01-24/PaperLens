@@ -2,10 +2,10 @@
 
 import { useEffect, useState, useSyncExternalStore } from "react";
 import { Header } from "@/components/Header";
-import { IngestionHero } from "@/components/IngestionHero";
+import { type HeroSubmission, IngestionHero } from "@/components/IngestionHero";
 import { SynthesisWorkspace } from "@/components/SynthesisWorkspace";
 import { SAMPLE_PAPERS } from "@/lib/samples";
-import type { AnalyzeInputPayload, PaperAnalysis } from "@/types/paper";
+import type { PaperAnalysis } from "@/types/paper";
 
 const BYOK_STORAGE_KEY = "paperlens_gemini_api_key";
 const BYOK_EVENT = "paperlens-byok-change";
@@ -39,10 +39,12 @@ export default function HomePage() {
     getByokServerSnapshot
   );
   const [activePaper, setActivePaper] = useState<PaperAnalysis | null>(null);
+  const [analysisVersion, setAnalysisVersion] = useState(0);
   const [isLoading, setIsLoading] = useState(false);
   const [loadingLabel, setLoadingLabel] = useState("Synthesizing…");
   const [isReanalyzing, setIsReanalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [reanalyzeError, setReanalyzeError] = useState<string | null>(null);
 
   useEffect(() => {
     fetch("/api/health")
@@ -68,35 +70,65 @@ export default function HomePage() {
     }
   }
 
-  async function runAnalysis(payload: AnalyzeInputPayload, label: string) {
+  async function parseAnalyzeResponse(response: Response) {
+    const rawText = await response.text();
+    let data: { analysis?: PaperAnalysis; error?: string } = {};
+    if (rawText) {
+      try {
+        data = JSON.parse(rawText) as {
+          analysis?: PaperAnalysis;
+          error?: string;
+        };
+      } catch {
+        if (response.status === 413) {
+          throw new Error(
+            "PDF upload exceeded the server payload limit (~4.5 MB on hosted serverless). Try a smaller PDF or paste an arXiv URL instead."
+          );
+        }
+        throw new Error(
+          `Server returned an unexpected response (HTTP ${response.status}).`
+        );
+      }
+    }
+    if (!response.ok || !data.analysis) {
+      throw new Error(
+        data.error || `Could not synthesize this paper (HTTP ${response.status}).`
+      );
+    }
+    return data.analysis;
+  }
+
+  async function runAnalysis(payload: HeroSubmission, label: string) {
     setError(null);
+    setReanalyzeError(null);
     setLoadingLabel(label);
     setIsLoading(true);
 
     try {
-      const headers: Record<string, string> = {
-        "Content-Type": "application/json",
-      };
+      const headers: Record<string, string> = {};
       if (byokKey.trim()) {
         headers["x-gemini-api-key"] = byokKey.trim();
+      }
+
+      let body: BodyInit;
+      if (payload.kind === "pdf-file") {
+        const formData = new FormData();
+        formData.append("file", payload.file);
+        body = formData;
+      } else {
+        headers["Content-Type"] = "application/json";
+        body = JSON.stringify(payload);
       }
 
       const response = await fetch("/api/analyze", {
         method: "POST",
         headers,
-        body: JSON.stringify(payload),
+        body,
       });
 
-      const data = (await response.json()) as {
-        analysis?: PaperAnalysis;
-        error?: string;
-      };
-
-      if (!response.ok || !data.analysis) {
-        throw new Error(data.error || "Could not synthesize this paper.");
-      }
-
-      setActivePaper(data.analysis);
+      const analysis = await parseAnalyzeResponse(response);
+      setActivePaper(analysis);
+      setAnalysisVersion((v) => v + 1);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (err) {
       setError(
@@ -108,6 +140,7 @@ export default function HomePage() {
   }
 
   async function handleRerunSampleLive(sampleId: string) {
+    setReanalyzeError(null);
     setIsReanalyzing(true);
     try {
       const headers: Record<string, string> = {
@@ -125,16 +158,11 @@ export default function HomePage() {
           forceLive: true,
         }),
       });
-      const data = (await response.json()) as {
-        analysis?: PaperAnalysis;
-        error?: string;
-      };
-      if (!response.ok || !data.analysis) {
-        throw new Error(data.error || "Live re-synthesis failed.");
-      }
-      setActivePaper(data.analysis);
+      const analysis = await parseAnalyzeResponse(response);
+      setActivePaper(analysis);
+      setAnalysisVersion((v) => v + 1);
     } catch (err) {
-      setError(
+      setReanalyzeError(
         err instanceof Error ? err.message : "Live re-synthesis failed."
       );
     } finally {
@@ -154,6 +182,7 @@ export default function HomePage() {
         onResetPaper={() => {
           setActivePaper(null);
           setError(null);
+          setReanalyzeError(null);
         }}
       />
 
@@ -169,13 +198,17 @@ export default function HomePage() {
           />
         ) : (
           <SynthesisWorkspace
+            key={`${activePaper.id}-${activePaper.mode}-${analysisVersion}`}
             paper={activePaper}
             byokKey={byokKey}
             isLiveReady={isLiveReady}
             isReanalyzing={isReanalyzing}
+            reanalyzeError={reanalyzeError}
+            onDismissReanalyzeError={() => setReanalyzeError(null)}
             onBack={() => {
               setActivePaper(null);
               setError(null);
+              setReanalyzeError(null);
             }}
             onRerunSampleLive={handleRerunSampleLive}
           />

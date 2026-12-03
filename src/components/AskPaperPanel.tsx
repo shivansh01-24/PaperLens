@@ -1,7 +1,7 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { Loader2, MessageSquare, Send, Sparkles } from "lucide-react";
+import { type ReactNode, useRef, useState } from "react";
+import { Loader2, MessageSquare, RotateCcw, Send, Sparkles } from "lucide-react";
 import type { ChatMessage } from "@/types/paper";
 
 interface AskPaperPanelProps {
@@ -10,6 +10,93 @@ interface AskPaperPanelProps {
   suggestedQuestions: string[];
   byokKey: string;
   isLiveReady: boolean;
+}
+
+function renderInlineFormatted(text: string): ReactNode[] {
+  const tokens = text.split(/(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g);
+  return tokens.map((part, idx) => {
+    if (part.startsWith("**") && part.endsWith("**") && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-zinc-900">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length > 2) {
+      return (
+        <code
+          key={idx}
+          className="rounded bg-zinc-200/70 px-1.5 py-0.5 font-mono text-[12px] text-zinc-900"
+        >
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    if (part.startsWith("*") && part.endsWith("*") && part.length > 2) {
+      return (
+        <em key={idx} className="italic">
+          {part.slice(1, -1)}
+        </em>
+      );
+    }
+    return part;
+  });
+}
+
+function FormattedMessage({ content }: { content: string }) {
+  const lines = content.split("\n");
+  const blocks: ReactNode[] = [];
+  let listItems: string[] = [];
+
+  function flushList(keyBase: number) {
+    if (listItems.length === 0) return;
+    blocks.push(
+      <ul key={`ul-${keyBase}`} className="my-2 space-y-1.5 pl-4">
+        {listItems.map((item, idx) => (
+          <li key={idx} className="list-disc text-sm leading-relaxed">
+            {renderInlineFormatted(item)}
+          </li>
+        ))}
+      </ul>
+    );
+    listItems = [];
+  }
+
+  lines.forEach((line, idx) => {
+    const trimmed = line.trim();
+    if (trimmed.startsWith("- ") || trimmed.startsWith("• ") || trimmed.startsWith("* ")) {
+      listItems.push(trimmed.slice(2));
+      return;
+    }
+
+    flushList(idx);
+
+    if (!trimmed) {
+      blocks.push(<div key={`sp-${idx}`} className="h-2" />);
+      return;
+    }
+
+    if (trimmed.startsWith("> ")) {
+      blocks.push(
+        <blockquote
+          key={`bq-${idx}`}
+          className="my-2 border-l-2 border-indigo-300 bg-white/80 py-1.5 pl-3 text-xs leading-relaxed text-zinc-600"
+        >
+          {renderInlineFormatted(trimmed.slice(2))}
+        </blockquote>
+      );
+      return;
+    }
+
+    blocks.push(
+      <p key={`p-${idx}`} className="text-sm leading-relaxed">
+        {renderInlineFormatted(line)}
+      </p>
+    );
+  });
+
+  flushList(lines.length);
+  return <div className="space-y-1">{blocks}</div>;
 }
 
 export function AskPaperPanel({
@@ -73,10 +160,17 @@ export function AskPaperPanel({
       });
 
       if (!response.ok) {
-        const errData = (await response.json().catch(() => ({}))) as {
-          error?: string;
-        };
-        throw new Error(errData.error || "Failed to query Gemini.");
+        const rawErr = await response.text();
+        let errMessage = `Failed to query Gemini (HTTP ${response.status}).`;
+        if (rawErr) {
+          try {
+            const parsed = JSON.parse(rawErr) as { error?: string };
+            if (parsed.error) errMessage = parsed.error;
+          } catch {
+            // Keep default HTTP error message
+          }
+        }
+        throw new Error(errMessage);
       }
 
       const modeHeader = response.headers.get("X-PaperLens-Mode");
@@ -89,7 +183,19 @@ export function AskPaperPanel({
       const decoder = new TextDecoder();
       while (true) {
         const { value, done } = await reader.read();
-        if (done) break;
+        if (done) {
+          const tail = decoder.decode();
+          if (tail) {
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, content: m.content + tail, mode }
+                  : m
+              )
+            );
+          }
+          break;
+        }
         const chunk = decoder.decode(value, { stream: true });
         if (!chunk) continue;
         setMessages((prev) =>
@@ -128,10 +234,25 @@ export function AskPaperPanel({
           </p>
         </div>
 
-        <span className="inline-flex items-center gap-1.5 self-start rounded-full border border-zinc-200 bg-[#FAFAF9] px-3 py-1 font-mono text-[11px] text-zinc-600">
-          <Sparkles className="h-3 w-3 text-indigo-700" aria-hidden="true" />
-          {isLiveReady ? "Streaming · gemini-3.8-flash" : "Demo Context Mode"}
-        </span>
+        <div className="flex items-center gap-2 self-start sm:self-auto">
+          {messages.length > 0 && !isStreaming && (
+            <button
+              type="button"
+              onClick={() => {
+                setMessages([]);
+                setError(null);
+              }}
+              className="inline-flex items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11px] font-medium text-zinc-600 transition hover:bg-zinc-50 hover:text-zinc-900"
+            >
+              <RotateCcw className="h-3 w-3" aria-hidden="true" />
+              <span>Clear</span>
+            </button>
+          )}
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-zinc-200 bg-[#FAFAF9] px-3 py-1 font-mono text-[11px] text-zinc-600">
+            <Sparkles className="h-3 w-3 text-indigo-700" aria-hidden="true" />
+            {isLiveReady ? "Streaming · gemini-3.8-flash" : "Demo Context Mode"}
+          </span>
+        </div>
       </div>
 
       {/* Suggested Starter Prompts */}
@@ -179,9 +300,17 @@ export function AskPaperPanel({
                   </span>
                 )}
               </div>
-              <div className="whitespace-pre-wrap text-sm leading-relaxed">
-                {msg.content || (
-                  <span className="inline-flex items-center gap-2 text-zinc-500">
+              <div>
+                {msg.content ? (
+                  msg.role === "user" ? (
+                    <p className="whitespace-pre-wrap text-sm leading-relaxed">
+                      {msg.content}
+                    </p>
+                  ) : (
+                    <FormattedMessage content={msg.content} />
+                  )
+                ) : (
+                  <span className="inline-flex items-center gap-2 text-sm text-zinc-500">
                     <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
                     Thinking with Gemini…
                   </span>

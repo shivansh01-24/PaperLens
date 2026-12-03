@@ -25,70 +25,63 @@ export function createGeminiClient(apiKey: string): GoogleGenAI {
 
 export const GeminiPaperOutputSchema = z.object({
   title: z.string().min(1),
-  authors: z.array(z.string()).min(1).max(12),
-  year: z.string().min(1),
-  venue: z.string().min(1),
-  readingTimeMinutes: z.number().int().min(1).max(60),
+  authors: z.array(z.string()).min(1),
+  year: z.string().default("Unspecified"),
+  venue: z.string().default("Unspecified"),
+  readingTimeMinutes: z.number().default(5),
   oneLineHook: z.string().min(1),
   briefs: z.object({
     eli5: z.object({
       summary: z.string().min(1),
       analogy: z.string().min(1),
-      takeaways: z.array(z.string()).min(2).max(5),
+      takeaways: z.array(z.string()).min(1),
     }),
     executive: z.object({
       summary: z.string().min(1),
       whyItMatters: z.string().min(1),
-      takeaways: z.array(z.string()).min(2).max(5),
+      takeaways: z.array(z.string()).min(1),
     }),
     technical: z.object({
       summary: z.string().min(1),
       architectureNotes: z.string().min(1),
-      keyMechanisms: z.array(z.string()).min(2).max(6),
-      takeaways: z.array(z.string()).min(2).max(5),
+      keyMechanisms: z.array(z.string()).min(1),
+      takeaways: z.array(z.string()).min(1),
     }),
   }),
   keyMetrics: z
     .array(
       z.object({
-        label: z.string(),
-        value: z.string(),
-        context: z.string(),
+        label: z.string().min(1),
+        value: z.string().min(1),
+        context: z.string().default(""),
       })
     )
-    .min(1)
-    .max(4),
+    .min(1),
   conceptMap: z.object({
-    summary: z.string(),
+    summary: z.string().default(""),
     nodes: z
       .array(
         z.object({
-          id: z.string(),
-          label: z.string(),
-          category: z.enum([
-            "input",
-            "mechanism",
-            "architecture",
-            "output",
-            "evaluation",
-          ]),
-          description: z.string(),
-          importance: z.enum(["core", "supporting"]),
-          layer: z.number().int().min(0).max(3),
+          id: z.string().min(1),
+          label: z.string().min(1),
+          category: z
+            .enum(["input", "mechanism", "architecture", "output", "evaluation"])
+            .catch("mechanism"),
+          description: z.string().default(""),
+          importance: z.enum(["core", "supporting"]).catch("core"),
+          layer: z.number().default(1),
         })
       )
-      .min(4)
-      .max(9),
+      .min(2),
     edges: z
       .array(
         z.object({
           from: z.string(),
           to: z.string(),
-          label: z.string(),
+          label: z.string().default(""),
         })
       )
-      .min(3)
-      .max(14),
+      .default([]),
   }),
   methodology: z.object({
     pipelineSteps: z
@@ -99,29 +92,27 @@ export const GeminiPaperOutputSchema = z.object({
           detail: z.string(),
         })
       )
-      .min(2)
-      .max(6),
-    datasetsOrBenchmarks: z.array(z.string()).min(1).max(6),
+      .min(1),
+    datasetsOrBenchmarks: z.array(z.string()).default([]),
   }),
   critique: z.object({
-    strengths: z.array(z.string()).min(1).max(4),
-    limitations: z.array(z.string()).min(1).max(4),
-    assumptions: z.array(z.string()).min(1).max(4),
-    openQuestions: z.array(z.string()).min(1).max(4),
+    strengths: z.array(z.string()).min(1),
+    limitations: z.array(z.string()).min(1),
+    assumptions: z.array(z.string()).min(1),
+    openQuestions: z.array(z.string()).min(1),
   }),
   flashcards: z
     .array(
       z.object({
-        id: z.string(),
-        front: z.string(),
-        back: z.string(),
-        difficulty: z.enum(["Core", "Deep"]),
+        id: z.string().min(1),
+        front: z.string().min(1),
+        back: z.string().min(1),
+        difficulty: z.enum(["Core", "Deep"]).catch("Core"),
       })
     )
-    .min(3)
-    .max(6),
-  suggestedQuestions: z.array(z.string()).min(2).max(4),
-  paperContext: z.string().min(20),
+    .min(1),
+  suggestedQuestions: z.array(z.string()).min(1),
+  paperContext: z.string().default(""),
 });
 
 export const PAPER_ANALYSIS_JSON_SCHEMA: Record<string, unknown> = {
@@ -240,7 +231,7 @@ export const PAPER_ANALYSIS_JSON_SCHEMA: Record<string, unknown> = {
               },
               description: { type: "string" },
               importance: { type: "string", enum: ["core", "supporting"] },
-              layer: { type: "integer" },
+              layer: { type: "integer", enum: [0, 1, 2, 3] },
             },
           },
         },
@@ -324,12 +315,85 @@ Rules:
 export function sanitizeConceptGraph(
   parsed: z.infer<typeof GeminiPaperOutputSchema>
 ): PaperAnalysis["conceptMap"] {
-  const validIds = new Set(parsed.conceptMap.nodes.map((n) => n.id));
-  const cleanEdges = parsed.conceptMap.edges.filter(
-    (edge) => validIds.has(edge.from) && validIds.has(edge.to) && edge.from !== edge.to
-  );
+  const nodes = parsed.conceptMap.nodes.slice(0, 9).map((node) => ({
+    ...node,
+    layer: Math.max(0, Math.min(3, Math.round(node.layer))),
+  }));
+  const validIds = new Set(nodes.map((n) => n.id));
+  const cleanEdges = parsed.conceptMap.edges
+    .filter(
+      (edge) =>
+        validIds.has(edge.from) && validIds.has(edge.to) && edge.from !== edge.to
+    )
+    .slice(0, 14);
   return {
-    ...parsed.conceptMap,
+    summary: parsed.conceptMap.summary,
+    nodes,
     edges: cleanEdges,
+  };
+}
+
+export function normalizeGeminiPaperOutput(
+  raw: unknown
+): Omit<PaperAnalysis, "id" | "sourceLabel" | "sourceUrl" | "mode" | "model"> {
+  const parsed = GeminiPaperOutputSchema.parse(raw);
+  const cleanAuthors = parsed.authors
+    .map((a) => a.trim())
+    .filter(Boolean)
+    .slice(0, 20);
+
+  const fallbackContext = [
+    `Paper: ${parsed.title} (${parsed.year}, ${parsed.venue}).`,
+    parsed.oneLineHook,
+    parsed.briefs.executive.summary,
+    parsed.briefs.technical.summary,
+  ].join(" ");
+
+  return {
+    title: parsed.title.trim(),
+    authors: cleanAuthors.length > 0 ? cleanAuthors : ["Authors Unspecified"],
+    year: parsed.year.trim() || "Unspecified",
+    venue: parsed.venue.trim() || "Unspecified",
+    readingTimeMinutes: Math.max(
+      1,
+      Math.min(60, Math.round(parsed.readingTimeMinutes || 5))
+    ),
+    oneLineHook: parsed.oneLineHook.trim(),
+    briefs: {
+      eli5: {
+        summary: parsed.briefs.eli5.summary.trim(),
+        analogy: parsed.briefs.eli5.analogy.trim(),
+        takeaways: parsed.briefs.eli5.takeaways.slice(0, 5),
+      },
+      executive: {
+        summary: parsed.briefs.executive.summary.trim(),
+        whyItMatters: parsed.briefs.executive.whyItMatters.trim(),
+        takeaways: parsed.briefs.executive.takeaways.slice(0, 5),
+      },
+      technical: {
+        summary: parsed.briefs.technical.summary.trim(),
+        architectureNotes: parsed.briefs.technical.architectureNotes.trim(),
+        keyMechanisms: parsed.briefs.technical.keyMechanisms.slice(0, 6),
+        takeaways: parsed.briefs.technical.takeaways.slice(0, 5),
+      },
+    },
+    keyMetrics: parsed.keyMetrics.slice(0, 4),
+    conceptMap: sanitizeConceptGraph(parsed),
+    methodology: {
+      pipelineSteps: parsed.methodology.pipelineSteps.slice(0, 6),
+      datasetsOrBenchmarks: parsed.methodology.datasetsOrBenchmarks.slice(0, 6),
+    },
+    critique: {
+      strengths: parsed.critique.strengths.slice(0, 4),
+      limitations: parsed.critique.limitations.slice(0, 4),
+      assumptions: parsed.critique.assumptions.slice(0, 4),
+      openQuestions: parsed.critique.openQuestions.slice(0, 4),
+    },
+    flashcards: parsed.flashcards.slice(0, 6),
+    suggestedQuestions: parsed.suggestedQuestions.slice(0, 4),
+    paperContext:
+      parsed.paperContext.trim().length >= 20
+        ? parsed.paperContext.trim()
+        : fallbackContext,
   };
 }

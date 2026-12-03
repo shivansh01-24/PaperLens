@@ -16,13 +16,17 @@ import type { AnalyzeInputPayload } from "@/types/paper";
 
 type InputMode = "pdf" | "arxiv" | "text";
 
+export type HeroSubmission =
+  | AnalyzeInputPayload
+  | { kind: "pdf-file"; file: File };
+
 interface IngestionHeroProps {
   samples: SamplePaperMeta[];
   isLoading: boolean;
   loadingLabel: string;
   error: string | null;
   isLiveReady: boolean;
-  onSubmitAnalysis: (payload: AnalyzeInputPayload, label: string) => void;
+  onSubmitAnalysis: (payload: HeroSubmission, label: string) => void;
 }
 
 const MAX_PDF_BYTES = 15 * 1024 * 1024;
@@ -38,11 +42,7 @@ export function IngestionHero({
   const [mode, setMode] = useState<InputMode>("pdf");
   const [arxivUrl, setArxivUrl] = useState("");
   const [rawText, setRawText] = useState("");
-  const [selectedFile, setSelectedFile] = useState<{
-    name: string;
-    size: number;
-    base64Data: string;
-  } | null>(null);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [fileError, setFileError] = useState<string | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -53,26 +53,15 @@ export function IngestionHero({
       setFileError("Please select a valid .pdf file.");
       return;
     }
+    if (file.size === 0) {
+      setFileError("Selected PDF file is empty.");
+      return;
+    }
     if (file.size > MAX_PDF_BYTES) {
       setFileError("PDF is larger than 15 MB. Please upload a smaller file.");
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => {
-      const result = typeof reader.result === "string" ? reader.result : "";
-      const base64 = result.includes(",") ? result.split(",")[1] : result;
-      if (!base64) {
-        setFileError("Could not read PDF contents.");
-        return;
-      }
-      setSelectedFile({
-        name: file.name,
-        size: file.size,
-        base64Data: base64,
-      });
-    };
-    reader.onerror = () => setFileError("Failed to read PDF file.");
-    reader.readAsDataURL(file);
+    setSelectedFile(file);
   }
 
   function handleDrop(e: React.DragEvent) {
@@ -93,10 +82,8 @@ export function IngestionHero({
       }
       onSubmitAnalysis(
         {
-          kind: "pdf",
-          fileName: selectedFile.name,
-          mimeType: "application/pdf",
-          base64Data: selectedFile.base64Data,
+          kind: "pdf-file",
+          file: selectedFile,
         },
         `Synthesizing ${selectedFile.name} with Gemini…`
       );
@@ -210,7 +197,7 @@ export function IngestionHero({
                     Drag and drop a research PDF here
                   </p>
                   <p className="mt-1 text-xs text-zinc-500">
-                    Read natively by Gemini multimodal document understanding · Max 15 MB
+                    Read natively by Gemini multimodal document understanding · Max 4 MB on hosted serverless (15 MB locally / via arXiv)
                   </p>
                   <label
                     htmlFor="pdf-upload-input"

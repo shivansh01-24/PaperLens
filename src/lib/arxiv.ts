@@ -13,7 +13,7 @@ const MODERN_ARXIV_ID = /^(\d{4}\.\d{4,5})(v\d+)?$/i;
 const LEGACY_ARXIV_ID = /^([a-z-]+(?:\.[a-z-]+)?\/\d{7})(v\d+)?$/i;
 
 export function parseArxivId(input: string): string | null {
-  const trimmed = input.trim();
+  const trimmed = input.trim().replace(/^arxiv:\s*/i, "");
   if (!trimmed) return null;
 
   if (MODERN_ARXIV_ID.test(trimmed)) {
@@ -24,7 +24,9 @@ export function parseArxivId(input: string): string | null {
   }
 
   try {
-    const normalized = trimmed.startsWith("http") ? trimmed : `https://${trimmed}`;
+    const normalized = /^https?:\/\//i.test(trimmed)
+      ? trimmed
+      : `https://${trimmed}`;
     const url = new URL(normalized);
     const hostname = url.hostname.toLowerCase();
     if (
@@ -36,7 +38,7 @@ export function parseArxivId(input: string): string | null {
     }
 
     const match = url.pathname.match(
-      /^\/(?:abs|pdf|html)\/((?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z-]+)?\/\d{7})(?:v\d+)?)(?:\.pdf)?\/?$/i
+      /^\/(?:abs|pdf|html|src)\/((?:\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z-]+)?\/\d{7})(?:v\d+)?)(?:\.pdf)?\/?$/i
     );
     return match ? match[1] : null;
   } catch {
@@ -90,8 +92,8 @@ export async function fetchArxivPaper(rawInput: string): Promise<ArxivPaperData>
   const year = publishedMatch ? publishedMatch[1] : "Unknown";
   const authors = authorMatches.map((m) => decodeXmlEntities(m[1])).filter(Boolean);
 
-  if (!abstract) {
-    throw new Error(`Could not extract abstract for arXiv:${arxivId}.`);
+  if (title.toLowerCase() === "error" || !abstract) {
+    throw new Error(`Could not find valid arXiv paper metadata for "${arxivId}".`);
   }
 
   // Attempt to download the PDF (capped at 12 MB) so Gemini can read the full document natively.
@@ -104,11 +106,17 @@ export async function fetchArxivPaper(rawInput: string): Promise<ArxivPaperData>
       signal: AbortSignal.timeout(12000),
     });
     if (pdfRes.ok) {
+      const contentType = (pdfRes.headers.get("content-type") ?? "").toLowerCase();
       const contentLength = Number(pdfRes.headers.get("content-length") ?? "0");
-      if (contentLength === 0 || contentLength <= 12 * 1024 * 1024) {
+      if (
+        (!contentType || contentType.includes("pdf") || contentType.includes("octet-stream")) &&
+        (contentLength === 0 || contentLength <= 12 * 1024 * 1024)
+      ) {
         const buffer = await pdfRes.arrayBuffer();
-        if (buffer.byteLength <= 12 * 1024 * 1024 && buffer.byteLength > 1000) {
-          pdfBase64 = Buffer.from(buffer).toString("base64");
+        const bytes = Buffer.from(buffer);
+        const hasPdfHeader = bytes.subarray(0, 5).toString("ascii") === "%PDF-";
+        if (hasPdfHeader && bytes.byteLength <= 12 * 1024 * 1024 && bytes.byteLength > 1000) {
+          pdfBase64 = bytes.toString("base64");
           pdfMimeType = "application/pdf";
         }
       }

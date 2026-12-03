@@ -45,13 +45,18 @@ export function Header({
 
   function handleSave(e: React.FormEvent) {
     e.preventDefault();
-    onSaveByokKey(draftKey.trim());
+    const cleaned = draftKey.trim();
+    onSaveByokKey(cleaned);
+    setStatusMessage(
+      cleaned ? "Session Gemini API key saved." : "Session Gemini API key cleared."
+    );
     closeSettings();
   }
 
   function handleClearKey() {
     setDraftKey("");
     onSaveByokKey("");
+    setStatusMessage("Session Gemini API key cleared.");
   }
 
   async function handleCopyMarkdown() {
@@ -165,6 +170,11 @@ export function Header({
       <dialog
         ref={dialogRef}
         aria-labelledby="gemini-settings-title"
+        onClick={(e) => {
+          if (e.target === dialogRef.current) {
+            closeSettings();
+          }
+        }}
         className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-zinc-200 bg-white p-0 text-zinc-900 shadow-xl"
       >
         <div className="p-6 sm:p-7">

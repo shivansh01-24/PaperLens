@@ -56,26 +56,159 @@ interface PositionedNode extends ConceptNode {
   y: number;
   w: number;
   h: number;
+  colIdx: number;
+  rowIdx: number;
+}
+
+function wrapLabelLines(label: string, maxCharsPerLine = 22): string[] {
+  const words = label.trim().split(/\s+/);
+  if (words.length === 0) return [""];
+
+  const lines: string[] = [];
+  let current = "";
+
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (candidate.length <= maxCharsPerLine) {
+      current = candidate;
+    } else {
+      if (current) {
+        lines.push(current);
+        current = word;
+      } else {
+        lines.push(word.slice(0, maxCharsPerLine - 1) + "…");
+        current = "";
+      }
+      if (lines.length === 2) {
+        break;
+      }
+    }
+  }
+
+  if (current && lines.length < 2) {
+    lines.push(
+      current.length > maxCharsPerLine
+        ? current.slice(0, maxCharsPerLine - 1) + "…"
+        : current
+    );
+  } else if (current && lines.length === 2) {
+    const second = lines[1];
+    lines[1] =
+      second.length >= maxCharsPerLine
+        ? second.slice(0, maxCharsPerLine - 1) + "…"
+        : `${second.slice(0, Math.max(1, maxCharsPerLine - 2))}…`;
+  }
+
+  return lines.slice(0, 2);
+}
+
+function cubicPointAtMid(
+  p0x: number,
+  p0y: number,
+  p1x: number,
+  p1y: number,
+  p2x: number,
+  p2y: number,
+  p3x: number,
+  p3y: number
+) {
+  return {
+    x: 0.125 * p0x + 0.375 * p1x + 0.375 * p2x + 0.125 * p3x,
+    y: 0.125 * p0y + 0.375 * p1y + 0.375 * p2y + 0.125 * p3y,
+  };
+}
+
+function computeEdgeGeometry(
+  from: PositionedNode,
+  to: PositionedNode,
+  svgHeight: number
+) {
+  // Case 1: Same column -> vertical routing so edges never loop sideways over nodes
+  if (from.colIdx === to.colIdx) {
+    const goingDown = from.y < to.y;
+    const rowSpan = Math.abs(from.rowIdx - to.rowIdx);
+
+    if (rowSpan <= 1) {
+      const x1 = from.x + from.w / 2;
+      const y1 = goingDown ? from.y + from.h : from.y;
+      const x2 = to.x + to.w / 2;
+      const y2 = goingDown ? to.y : to.y + to.h;
+      const path = `M ${x1} ${y1} L ${x2} ${y2}`;
+      return {
+        path,
+        midX: (x1 + x2) / 2,
+        midY: (y1 + y2) / 2,
+      };
+    }
+
+    // Non-adjacent nodes in same column: gentle right-side arc
+    const x1 = from.x + from.w;
+    const y1 = from.y + from.h / 2;
+    const x2 = to.x + to.w;
+    const y2 = to.y + to.h / 2;
+    const bulgeX = x1 + 42;
+    const path = `M ${x1} ${y1} C ${bulgeX} ${y1}, ${bulgeX} ${y2}, ${x2} ${y2}`;
+    const mid = cubicPointAtMid(x1, y1, bulgeX, y1, bulgeX, y2, x2, y2);
+    return { path, midX: mid.x, midY: mid.y };
+  }
+
+  // Case 2: Backward edge (feedback loop) -> clean bottom arc below nodes
+  if (from.colIdx > to.colIdx) {
+    const x1 = from.x + from.w / 2;
+    const y1 = from.y + from.h;
+    const x2 = to.x + to.w / 2;
+    const y2 = to.y + to.h;
+    const arcY = Math.min(svgHeight - 16, Math.max(y1, y2) + 56);
+    const path = `M ${x1} ${y1} C ${x1} ${arcY}, ${x2} ${arcY}, ${x2} ${y2}`;
+    const mid = cubicPointAtMid(x1, y1, x1, arcY, x2, arcY, x2, y2);
+    return { path, midX: mid.x, midY: mid.y };
+  }
+
+  // Case 3: Forward edge (left -> right)
+  const x1 = from.x + from.w;
+  const y1 = from.y + from.h / 2;
+  const x2 = to.x;
+  const y2 = to.y + to.h / 2;
+  const colDiff = to.colIdx - from.colIdx;
+  const dx = Math.max(18, Math.min(56, Math.abs(x2 - x1) * 0.45));
+
+  if (colDiff > 1) {
+    // Skip-column arc: gently bow above or below intermediate layers
+    const bowY = (y1 + y2) / 2 <= svgHeight / 2 ? -54 : 54;
+    const c1y = Math.max(24, Math.min(svgHeight - 24, y1 + bowY));
+    const c2y = Math.max(24, Math.min(svgHeight - 24, y2 + bowY));
+    const path = `M ${x1} ${y1} C ${x1 + dx} ${c1y}, ${x2 - dx} ${c2y}, ${x2} ${y2}`;
+    const mid = cubicPointAtMid(x1, y1, x1 + dx, c1y, x2 - dx, c2y, x2, y2);
+    return { path, midX: mid.x, midY: mid.y };
+  }
+
+  const path = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+  const mid = cubicPointAtMid(x1, y1, x1 + dx, y1, x2 - dx, y2, x2, y2);
+  return { path, midX: mid.x, midY: mid.y };
 }
 
 export function ConceptMap({ summary, nodes, edges }: ConceptMapProps) {
   const [selectedId, setSelectedId] = useState<string>(nodes[0]?.id ?? "");
 
   const layout = useMemo(() => {
-    const svgWidth = 960;
-    const svgHeight = 420;
-    const nodeW = 192;
-    const nodeH = 66;
+    const svgWidth = 980;
+    const nodeW = 188;
+    const nodeH = 74;
 
     const layers = new Map<number, ConceptNode[]>();
     for (const node of nodes) {
-      const clampedLayer = Math.max(0, Math.min(3, node.layer ?? 0));
+      const clampedLayer = Math.max(0, Math.min(3, Math.round(node.layer ?? 0)));
       const existing = layers.get(clampedLayer) ?? [];
       existing.push(node);
       layers.set(clampedLayer, existing);
     }
 
     const activeLayers = Array.from(layers.keys()).sort((a, b) => a - b);
+    const maxPerLayer = Math.max(
+      1,
+      ...activeLayers.map((key) => layers.get(key)?.length ?? 1)
+    );
+    const svgHeight = Math.max(430, maxPerLayer * 126 + 56);
     const colCount = Math.max(activeLayers.length, 1);
     const positioned = new Map<string, PositionedNode>();
 
@@ -84,7 +217,7 @@ export function ConceptMap({ summary, nodes, edges }: ConceptMapProps) {
       const xCenter =
         colCount === 1
           ? svgWidth / 2
-          : 120 + (colIdx * (svgWidth - 240)) / (colCount - 1);
+          : 112 + (colIdx * (svgWidth - 224)) / (colCount - 1);
 
       const rowSpacing = svgHeight / (group.length + 1);
       group.forEach((node, rowIdx) => {
@@ -95,6 +228,8 @@ export function ConceptMap({ summary, nodes, edges }: ConceptMapProps) {
           y: yCenter - nodeH / 2,
           w: nodeW,
           h: nodeH,
+          colIdx,
+          rowIdx,
         });
       });
     });
@@ -108,6 +243,14 @@ export function ConceptMap({ summary, nodes, edges }: ConceptMapProps) {
   const incomingEdges = edges.filter((e) => e.to === activeNode?.id);
   const outgoingEdges = edges.filter((e) => e.from === activeNode?.id);
 
+  const legendCategories: ConceptCategory[] = useMemo(() => {
+    const base: ConceptCategory[] = ["input", "mechanism", "architecture", "output"];
+    if (nodes.some((n) => n.category === "evaluation")) {
+      base.push("evaluation");
+    }
+    return base;
+  }, [nodes]);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
@@ -119,16 +262,14 @@ export function ConceptMap({ summary, nodes, edges }: ConceptMapProps) {
         </div>
 
         <div className="flex flex-wrap gap-2">
-          {(["input", "mechanism", "architecture", "output"] as const).map(
-            (cat) => (
-              <span
-                key={cat}
-                className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${CATEGORY_STYLES[cat].pill}`}
-              >
-                {CATEGORY_STYLES[cat].label}
-              </span>
-            )
-          )}
+          {legendCategories.map((cat) => (
+            <span
+              key={cat}
+              className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${CATEGORY_STYLES[cat].pill}`}
+            >
+              {CATEGORY_STYLES[cat].label}
+            </span>
+          ))}
         </div>
       </div>
 
@@ -138,7 +279,7 @@ export function ConceptMap({ summary, nodes, edges }: ConceptMapProps) {
           viewBox={`0 0 ${layout.svgWidth} ${layout.svgHeight}`}
           role="img"
           aria-label={`Concept map showing ${nodes.length} connected concepts`}
-          className="h-auto min-w-[680px] w-full select-none"
+          className="h-auto min-w-[700px] w-full select-none"
         >
           <title>Paper Concept Architecture Diagram</title>
           <defs>
@@ -151,7 +292,7 @@ export function ConceptMap({ summary, nodes, edges }: ConceptMapProps) {
               markerHeight="6"
               orient="auto-start-reverse"
             >
-              <path d="M 0 1 L 8 5 L 0 9 z" fill="#A1A1AA" />
+              <path d="M 0 1 L 8 5 L 0 9 z" fill="#94A3B8" />
             </marker>
             <marker
               id="arrow-active"
@@ -190,20 +331,14 @@ export function ConceptMap({ summary, nodes, edges }: ConceptMapProps) {
 
             const isHighlighted =
               edge.from === activeNode?.id || edge.to === activeNode?.id;
-
-            const x1 = from.x + from.w;
-            const y1 = from.y + from.h / 2;
-            const x2 = to.x;
-            const y2 = to.y + to.h / 2;
-            const dx = Math.max(40, Math.abs(x2 - x1) * 0.48);
-            const path = `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-            const midX = (x1 + x2) / 2;
-            const midY = (y1 + y2) / 2;
+            const geom = computeEdgeGeometry(from, to, layout.svgHeight);
+            const labelText = edge.label.trim().slice(0, 22);
+            const pillW = Math.max(46, labelText.length * 6.4 + 18);
 
             return (
               <g key={`${edge.from}-${edge.to}-${idx}`}>
                 <path
-                  d={path}
+                  d={geom.path}
                   fill="none"
                   stroke={isHighlighted ? "#3730A3" : "#CBD5E1"}
                   strokeWidth={isHighlighted ? 2.2 : 1.5}
@@ -211,14 +346,14 @@ export function ConceptMap({ summary, nodes, edges }: ConceptMapProps) {
                     isHighlighted ? "url(#arrow-active)" : "url(#arrow-muted)"
                   }
                 />
-                {edge.label && (
-                  <g transform={`translate(${midX}, ${midY - 8})`}>
+                {labelText && (
+                  <g transform={`translate(${geom.midX}, ${geom.midY})`}>
                     <rect
-                      x="-42"
-                      y="-10"
-                      width="84"
-                      height="18"
-                      rx="9"
+                      x={-pillW / 2}
+                      y="-9.5"
+                      width={pillW}
+                      height="19"
+                      rx="9.5"
                       fill="#FFFFFF"
                       stroke={isHighlighted ? "#C7D2FE" : "#E4E4E7"}
                     />
@@ -229,7 +364,7 @@ export function ConceptMap({ summary, nodes, edges }: ConceptMapProps) {
                       fontFamily="var(--font-mono)"
                       fill={isHighlighted ? "#3730A3" : "#71717A"}
                     >
-                      {edge.label.slice(0, 16)}
+                      {labelText}
                     </text>
                   </g>
                 )}
@@ -241,12 +376,23 @@ export function ConceptMap({ summary, nodes, edges }: ConceptMapProps) {
           {Array.from(layout.positioned.values()).map((node) => {
             const style = CATEGORY_STYLES[node.category] ?? CATEGORY_STYLES.mechanism;
             const isSelected = node.id === activeNode?.id;
+            const lines = wrapLabelLines(node.label, 22);
 
             return (
               <g
                 key={node.id}
+                role="button"
+                tabIndex={0}
+                aria-pressed={isSelected}
+                aria-label={`${node.label} (${style.label})`}
                 onClick={() => setSelectedId(node.id)}
-                className="cursor-pointer"
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    setSelectedId(node.id);
+                  }
+                }}
+                className="cursor-pointer focus:outline-none"
               >
                 <rect
                   x={node.x}
@@ -260,7 +406,7 @@ export function ConceptMap({ summary, nodes, edges }: ConceptMapProps) {
                 />
                 <text
                   x={node.x + 14}
-                  y={node.y + 22}
+                  y={node.y + 20}
                   fontSize="10"
                   fontWeight="600"
                   fontFamily="var(--font-mono)"
@@ -268,17 +414,18 @@ export function ConceptMap({ summary, nodes, edges }: ConceptMapProps) {
                 >
                   {style.label.toUpperCase()}
                 </text>
-                <text
-                  x={node.x + 14}
-                  y={node.y + 43}
-                  fontSize="13"
-                  fontWeight="600"
-                  fill={style.text}
-                >
-                  {node.label.length > 22
-                    ? `${node.label.slice(0, 21)}…`
-                    : node.label}
-                </text>
+                {lines.map((line, lineIdx) => (
+                  <text
+                    key={lineIdx}
+                    x={node.x + 14}
+                    y={node.y + (lines.length === 1 ? 45 : 39 + lineIdx * 16)}
+                    fontSize="12.5"
+                    fontWeight="600"
+                    fill={style.text}
+                  >
+                    {line}
+                  </text>
+                ))}
               </g>
             );
           })}

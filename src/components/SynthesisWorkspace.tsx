@@ -11,6 +11,7 @@ import {
   Microscope,
   RefreshCw,
   Sparkles,
+  X,
 } from "lucide-react";
 import type { DepthLevel, PaperAnalysis } from "@/types/paper";
 import { ConceptMap } from "@/components/ConceptMap";
@@ -24,6 +25,8 @@ interface SynthesisWorkspaceProps {
   byokKey: string;
   isLiveReady: boolean;
   isReanalyzing: boolean;
+  reanalyzeError?: string | null;
+  onDismissReanalyzeError?: () => void;
   onBack: () => void;
   onRerunSampleLive?: (sampleId: string) => void;
 }
@@ -40,6 +43,8 @@ export function SynthesisWorkspace({
   byokKey,
   isLiveReady,
   isReanalyzing,
+  reanalyzeError,
+  onDismissReanalyzeError,
   onBack,
   onRerunSampleLive,
 }: SynthesisWorkspaceProps) {
@@ -118,6 +123,25 @@ export function SynthesisWorkspace({
           )}
         </div>
       </div>
+
+      {reanalyzeError && (
+        <div
+          role="alert"
+          className="mt-5 flex items-start justify-between gap-3 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-800"
+        >
+          <span>{reanalyzeError}</span>
+          {onDismissReanalyzeError && (
+            <button
+              type="button"
+              onClick={onDismissReanalyzeError}
+              aria-label="Dismiss error"
+              className="rounded-md p-1 text-rose-600 transition hover:bg-rose-100 hover:text-rose-900"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Editorial Paper Masthead */}
       <div className="mt-7 border-b border-zinc-200 pb-8">

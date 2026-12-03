@@ -3,12 +3,11 @@ import { z } from "zod";
 import { fetchArxivPaper } from "@/lib/arxiv";
 import {
   GEMINI_MODEL,
-  GeminiPaperOutputSchema,
   PAPER_ANALYSIS_JSON_SCHEMA,
   SYNTHESIS_SYSTEM_INSTRUCTION,
   createGeminiClient,
+  normalizeGeminiPaperOutput,
   resolveApiKey,
-  sanitizeConceptGraph,
 } from "@/lib/gemini";
 import { getSampleById } from "@/lib/samples";
 import type { PaperAnalysis } from "@/types/paper";
@@ -28,30 +27,102 @@ const AnalyzeRequestSchema = z.object({
 });
 
 const MAX_TEXT_CHARS = 150_000;
-const MAX_PDF_BASE64_CHARS = 20_000_000; // ~15 MB binary PDF
+const MAX_PDF_BYTES = 15 * 1024 * 1024;
+const MAX_PDF_BASE64_CHARS = 20_500_000; // ~15 MB binary PDF
+
+function isPdfHeaderBase64(base64: string): boolean {
+  try {
+    const clean = base64.trim().slice(0, 16);
+    const decoded = Buffer.from(clean, "base64").toString("ascii");
+    return decoded.startsWith("%PDF-");
+  } catch {
+    return false;
+  }
+}
 
 export async function POST(request: NextRequest) {
-  let rawBody: unknown;
-  try {
-    rawBody = await request.json();
-  } catch {
-    return NextResponse.json(
-      { error: "Invalid JSON request body." },
-      { status: 400 }
-    );
-  }
-
-  const parsedBody = AnalyzeRequestSchema.safeParse(rawBody);
-  if (!parsedBody.success) {
-    return NextResponse.json(
-      { error: "Unsupported analysis payload.", details: parsedBody.error.flatten() },
-      { status: 400 }
-    );
-  }
-
-  const body = parsedBody.data;
   const byokKey = request.headers.get("x-gemini-api-key");
   const { apiKey } = resolveApiKey(byokKey);
+  const contentType = (request.headers.get("content-type") ?? "").toLowerCase();
+  let body: z.infer<typeof AnalyzeRequestSchema>;
+
+  if (contentType.includes("multipart/form-data")) {
+    if (!apiKey) {
+      return NextResponse.json(
+        {
+          error:
+            "No Gemini API key is configured. Add a session API key in Settings (top right) or explore one of the 3 curated papers in Instant Demo mode.",
+          code: "MISSING_API_KEY",
+        },
+        { status: 400 }
+      );
+    }
+    try {
+      const formData = await request.formData();
+      const file = formData.get("file");
+      if (!(file instanceof File)) {
+        return NextResponse.json(
+          { error: "Please attach a PDF file before analyzing." },
+          { status: 400 }
+        );
+      }
+      if (file.type && file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+        return NextResponse.json(
+          { error: "Only PDF documents (application/pdf) are supported." },
+          { status: 400 }
+        );
+      }
+      if (file.size === 0) {
+        return NextResponse.json(
+          { error: "Uploaded PDF file is empty." },
+          { status: 400 }
+        );
+      }
+      if (file.size > MAX_PDF_BYTES) {
+        return NextResponse.json(
+          { error: "PDF exceeds the 15 MB limit. Please upload a smaller PDF." },
+          { status: 413 }
+        );
+      }
+      const buffer = Buffer.from(await file.arrayBuffer());
+      if (buffer.subarray(0, 5).toString("ascii") !== "%PDF-") {
+        return NextResponse.json(
+          { error: "File does not appear to be a valid PDF document." },
+          { status: 400 }
+        );
+      }
+      body = {
+        kind: "pdf",
+        fileName: file.name,
+        mimeType: "application/pdf",
+        base64Data: buffer.toString("base64"),
+      };
+    } catch {
+      return NextResponse.json(
+        { error: "Could not read multipart PDF upload." },
+        { status: 400 }
+      );
+    }
+  } else {
+    let rawBody: unknown;
+    try {
+      rawBody = await request.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid JSON request body." },
+        { status: 400 }
+      );
+    }
+
+    const parsedBody = AnalyzeRequestSchema.safeParse(rawBody);
+    if (!parsedBody.success) {
+      return NextResponse.json(
+        { error: "Unsupported analysis payload.", details: parsedBody.error.flatten() },
+        { status: 400 }
+      );
+    }
+    body = parsedBody.data;
+  }
 
   // Sample path: instant curated preview unless forceLive is requested with an available key
   if (body.kind === "sample") {
@@ -125,6 +196,12 @@ export async function POST(request: NextRequest) {
         return NextResponse.json(
           { error: "PDF exceeds the 15 MB limit. Please upload a smaller PDF." },
           { status: 413 }
+        );
+      }
+      if (!isPdfHeaderBase64(body.base64Data)) {
+        return NextResponse.json(
+          { error: "File does not appear to be a valid PDF document." },
+          { status: 400 }
         );
       }
       sourceLabel = body.fileName ? `PDF · ${body.fileName}` : "PDF Upload";
@@ -204,6 +281,13 @@ export async function POST(request: NextRequest) {
       store: false,
     });
 
+    if (interaction.status === "failed") {
+      return NextResponse.json(
+        { error: "Gemini could not complete synthesis for this document. Please check your API key or input size." },
+        { status: 502 }
+      );
+    }
+
     const rawText = interaction.output_text?.trim();
     if (!rawText) {
       return NextResponse.json(
@@ -219,35 +303,28 @@ export async function POST(request: NextRequest) {
       .trim();
 
     const jsonData = JSON.parse(cleanedJson);
-    const validated = GeminiPaperOutputSchema.parse(jsonData);
+    const normalized = normalizeGeminiPaperOutput(jsonData);
 
     const analysis: PaperAnalysis = {
       id: resultId,
-      title: validated.title,
-      authors: validated.authors,
-      year: validated.year,
-      venue: validated.venue,
+      ...normalized,
       sourceLabel,
       sourceUrl,
       mode: "live",
       model: GEMINI_MODEL,
-      readingTimeMinutes: validated.readingTimeMinutes,
-      oneLineHook: validated.oneLineHook,
-      briefs: validated.briefs,
-      keyMetrics: validated.keyMetrics,
-      conceptMap: sanitizeConceptGraph(validated),
-      methodology: validated.methodology,
-      critique: validated.critique,
-      flashcards: validated.flashcards,
-      suggestedQuestions: validated.suggestedQuestions,
-      paperContext: validated.paperContext,
     };
 
     return NextResponse.json({ analysis });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Gemini synthesis request failed.";
-    const status = message.toLowerCase().includes("api key") ? 401 : 502;
+    const lower = message.toLowerCase();
+    const status =
+      lower.includes("api key") || lower.includes("api_key") || lower.includes("permission")
+        ? 401
+        : lower.includes("quota") || lower.includes("429") || lower.includes("rate limit")
+        ? 429
+        : 502;
     return NextResponse.json(
       { error: `Gemini API error: ${message}` },
       { status }
