@@ -10,9 +10,8 @@ PaperLens
 ```
 
 ## Source Code *
-*(Replace with your public GitHub repository URL after pushing)*
 ```text
-https://github.com/<your-username>/paperlens
+https://github.com/shivansh01-24/PaperLens
 ```
 
 ## Description
