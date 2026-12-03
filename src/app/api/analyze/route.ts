@@ -280,7 +280,7 @@ export async function POST(request: NextRequest) {
       try {
         const res = await client.interactions.create({
           model: candidateModel,
-          input: inputBlocks,
+          input: [{ type: "user_input", content: inputBlocks }],
           system_instruction: SYNTHESIS_SYSTEM_INSTRUCTION,
           response_format: {
             type: "text",
